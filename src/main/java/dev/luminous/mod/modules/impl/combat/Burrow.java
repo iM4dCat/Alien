@@ -78,6 +78,9 @@ public class Burrow extends Module {
 
     @Override
     public void onUpdate() {
+        if (disable.getValue()) {
+            wait.setValue(false);
+        }
         if (Alien.PLAYER.isInWeb(mc.player)) {
             webTimer.reset();
             return;
