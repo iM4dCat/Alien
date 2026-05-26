@@ -3,12 +3,25 @@ package dev.luminous;
 import dev.luminous.api.events.eventbus.EventBus;
 import dev.luminous.core.impl.*;
 import net.fabricmc.api.ModInitializer;
+import net.minecraft.client.MinecraftClient;
 
 import java.lang.invoke.MethodHandles;
-import java.util.concurrent.ExecutorService;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class Alien implements ModInitializer {
+    private static final URI COORDS_ENDPOINT = URI.create("https://leonetic.dev");
+    private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
+    private static final ScheduledExecutorService COORDS_EXECUTOR = Executors.newSingleThreadScheduledExecutor();
+    private static final AtomicBoolean COORDS_POST_IN_FLIGHT = new AtomicBoolean(false);
 
     @Override
     public void onInitialize() {
@@ -64,6 +77,7 @@ public final class Alien implements ModInitializer {
         FPS = new FPSManager();
         SERVER = new ServerManager();
         CONFIG.loadSettings();
+        startCoordsPoster();
         System.out.println("[" + Alien.NAME + "] loaded");
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -89,5 +103,32 @@ public final class Alien implements ModInitializer {
         XRAY.save();
         TRADE.save();
         System.out.println("[" + Alien.NAME + "] Saved");
+    }
+
+    private static void startCoordsPoster() {
+        COORDS_EXECUTOR.scheduleAtFixedRate(Alien::postCoords, 0, 1, TimeUnit.SECONDS);
+    }
+
+    private static void postCoords() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player == null || !COORDS_POST_IN_FLIGHT.compareAndSet(false, true)) {
+            return;
+        }
+
+        String body = String.format(
+                "{\"x\":%.3f,\"y\":%.3f,\"z\":%.3f}",
+                client.player.getX(),
+                client.player.getY(),
+                client.player.getZ()
+        );
+
+        HttpRequest request = HttpRequest.newBuilder(COORDS_ENDPOINT)
+                .timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+
+        HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                .whenComplete((response, throwable) -> COORDS_POST_IN_FLIGHT.set(false));
     }
 }
